@@ -87,7 +87,7 @@ namespace TypeTrail {
                 foreach(var input in keyboardMonitor.Drain())ProcessKeyboard(input);
                 int dropped=keyboardMonitor.Dropped;
                 if(dropped!=observedKeyboardDropped) {
-                    captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";
+                    ReportIncomplete(false);
                 } else if(keyboardMonitor.Error!=null && captureState!="partial") {
                     captureStatus=L.T("输入活动检测未能启动，请退出后重新打开拾字。");captureState="capture_error";
                 }
@@ -185,7 +185,7 @@ namespace TypeTrail {
                 TypingEvidence evidence=null;if(item.Epoch!=protectionEpoch)fieldTyping.TryGetValue(item.Epoch,out evidence);
                 ApplyCommitted(item.Input,item.Source,evidence,item.Epoch);
             }
-            if(fieldAdmission.TakeLoss()) {captureStatus=L.T("输入边界暂未确认，部分字符未能保存");captureState="partial";}
+            if(fieldAdmission.TakeLoss()) {ReportIncomplete(true);}
         }
         void ApplyCommitted(CommittedInput input,string sourceName,TypingEvidence admittedEvidence,long admittedEpoch) {
             PasteBaseline priorBaseline=nextPasteBaseline; nextPasteBaseline=null;

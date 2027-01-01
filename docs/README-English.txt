@@ -1,6 +1,6 @@
-﻿TypeTrail 1.0.2 — Windows x64, including 32-bit input applications
+TypeTrail 1.0.3.2 — Windows x64, including 32-bit input applications
 
-Install TypeTrail-Setup-1.0.2-x64.exe, or run TypeTrail.exe from the portable folder.
+Install TypeTrail-Setup-1.0.3.2-x64.exe, or run TypeTrail.exe from the portable folder.
 Requires .NET Framework 4.8 or later. Install the official Microsoft runtime if prompted.
 Alt + ` opens or hides history; the tray icon also opens it.
 The theme button switches light/dark mode. The globe menu offers English and Chinese.
@@ -29,3 +29,8 @@ selection and caret state.
 With history saving enabled, normal exit is cancelled if new history cannot be saved.
 Capture stays in memory until storage recovers. Forced termination or power loss can
 still lose unsaved content. Keep separate copies of important text.
+
+
+Version 1.0.3.2 is a prerelease. The causes of long-running USER exhaustion and elevated GDI counts remain under investigation, and multi-day endurance acceptance is incomplete. The panel shows the current recording state. The button returns to Recording when normal input resumes. After a pause, the panel waits for a fresh input status. A save failure stays visible until the next successful save.
+
+This build fixes lost indentation, doubled line breaks across chunks of one edit, and lost drafts during repeated edits or competition for space. History edits whole graphemes. Some editors delete or select smaller units. Older content can still roll off at the configured limit.

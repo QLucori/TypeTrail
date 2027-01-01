@@ -18,7 +18,17 @@ namespace TypeTrail {
             if(scalar>=0xAC00 && scalar<=0xD7A3)return (scalar-0xAC00)%28==0?12:13;
             return Property(scalar,GraphemeData.Gcb);
         }
+        // The rolling limit is measured in UTF-16 units, but an entry must
+        // begin at a whole grapheme. Stop as soon as the cut point is known.
+        internal static string TailWithin(string text, int units) {
+            if (units <= 0) return "";
+            if (text.Length <= units) return text;
+            return text.Substring(Scan(text, null, text.Length - units));
+        }
         internal static int Scan(string text,Action<int> boundary) {
+            return Scan(text,boundary,-1);
+        }
+        static int Scan(string text,Action<int> boundary,int firstAtOrAfter) {
             if(String.IsNullOrEmpty(text))return 0;
             int previous=0,regional=0,last=0;
             bool first=true,pictographicRun=false,pictographicZwj=false,consonant=false,linker=false;
@@ -39,7 +49,10 @@ namespace TypeTrail {
                     else if(previous==5 && pictographicZwj && pictographic)split=false;
                     else if(previous==6 && current==6 && regional%2==1)split=false;
                 }
-                if(first || split) {last=start;if(boundary!=null)boundary(start);}
+                if(first || split) {
+                    if(firstAtOrAfter>=0 && start>=firstAtOrAfter)return start;
+                    last=start;if(boundary!=null)boundary(start);
+                }
                 if(current==5) {pictographicZwj=pictographicRun;pictographicRun=false;}
                 else if(current!=4) {pictographicRun=pictographic;pictographicZwj=false;}
                 if(indic==1) {consonant=true;linker=false;}
@@ -48,7 +61,7 @@ namespace TypeTrail {
                 regional=current==6?regional+1:0;
                 previous=current;first=false;
             }
-            return last;
+            return firstAtOrAfter>=0 ? text.Length : last;
         }
         public static int LastStart(string text) {
             if(String.IsNullOrEmpty(text))return 0;

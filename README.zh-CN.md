@@ -48,7 +48,7 @@
 
 ## 安装和使用
 
-从本仓库的 **Releases** 页面下载 `TypeTrail-Setup-1.0.2-x64.exe`。需要 **Windows 10 / 11 x64**，也支持部分 32 位应用中的输入。本次只发布 Windows 版。
+公开版本可在本仓库的 **Releases** 页面下载。需要 **Windows 10 / 11 x64**，也支持部分 32 位应用中的输入。本次只发布 Windows 版。
 
 运行需要 **.NET Framework 4.8 或更高版本**。如果安装器提示缺少运行环境，请先安装 [Microsoft 官方运行时](https://dotnet.microsoft.com/download/dotnet-framework/net48)，再运行拾字安装包。
 
@@ -166,7 +166,7 @@ powershell.exe -NoProfile -File .\build.ps1
 powershell.exe -NoProfile -File .\installer\build-installer.ps1 -CompilerPath C:\path\to\ISCC.exe
 ```
 
-输出为 `dist/TypeTrail-Setup-1.0.2-x64.exe`。如需指定应用编译产物所在目录，
+输出为 `dist/TypeTrail-Setup-1.0.3.2-x64.exe`。如需指定应用编译产物所在目录，
 传入 `-PayloadDirectory`；安装包输出目录使用 `-OutputDirectory` 指定。
 中间文件位于 `.build/installer/`。
 
@@ -185,3 +185,8 @@ powershell.exe -NoProfile -File .\installer\build-installer.ps1 -CompilerPath C:
 本软件按“现状”（AS IS）提供，不保证完全兼容、持续可用或记录完整。请自行决定记录范围，并备份重要内容。
 
 在适用法律允许的范围内，作者及贡献者不对使用或无法使用本软件导致的数据丢失、泄露、工作中断及其他损失承担责任。使用者须遵守适用法律和所在组织的规定，不得未经授权记录、监控或传播他人输入；由此产生的责任由使用者依法承担。本声明不排除或限制法律规定不得免除的责任。
+
+
+1.0.3.2 为预发布版。长期 USER 句柄耗尽与 GDI 高位的根因尚未全部确认，多日耐久验收尚未完成。主界面显示当前录入状态。录入恢复正常后，按钮自动显示“正在记录”。暂停后重新启用时，拾字会先等待新的输入状态。历史保存失败会单独提示，直至保存成功。
+
+本版修复长缩进丢失、同一段文字分块时换行重复，以及连续删改和跨卡片容量分配导致的旧稿丢失。组合字符按完整字素编辑，部分应用的退格或选区结果可能与历史不同。容量上限仍会淘汰较早的内容。

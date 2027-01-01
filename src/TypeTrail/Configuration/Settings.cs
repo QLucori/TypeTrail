@@ -15,9 +15,13 @@ namespace TypeTrail {
         public bool RememberHistory = true;
         public string ExcludedApps = "1Password, KeePass, KeePassXC, Bitwarden, CredentialUIBroker, mstsc";
         public bool FirstRun = true;
+        // The profile may have lost settings while retaining a larger archive.
+        // Keep this flag across restarts until a full read or an explicit choice.
+        public bool RecoverArchiveLimit;
         public int HistoryFormat;
         public string Language = "auto";
         public bool DarkMode;
+        internal Settings Copy() { return (Settings)MemberwiseClone(); }
         public void Validate() {
             CharacterLimit = Math.Max(5000, Math.Min(500000, CharacterLimit));
             HotkeyModifiers &= 15;

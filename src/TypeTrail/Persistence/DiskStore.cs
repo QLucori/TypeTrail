@@ -14,21 +14,48 @@ namespace TypeTrail {
         bool compactHistory;
         bool recoveryBlocked;
         string readError,writeError,settingsError;
+        public bool HistoryDeletionFailed { get; private set; }
+        // Only a successful read or atomic replacement proves that the next
+        // launch will still be paused. A failed settings write is not proof.
+        internal bool PausePersisted { get; private set; }
+        public bool HistoryWriteFailed { get { return writeError != null; } }
         public bool HistoryReadPending { get { return recoveryBlocked; } }
         public DiskStore(string folder) { Folder = ProfileIdentity.Normalize(folder); Directory.CreateDirectory(Folder); }
         public Settings LoadSettings() {
             for(int attempt=0;;attempt++) {
-                try {var s=json.Deserialize<Settings>(File.ReadAllText(Path.Combine(Folder,"settings.json")));s.Validate();return s;}
-                catch(FileNotFoundException){return new Settings();}
+                try {
+                    string raw=File.ReadAllText(Path.Combine(Folder,"settings.json"));
+                    var s=json.Deserialize<Settings>(raw);
+                    var fields=json.Deserialize<Dictionary<string,object>>(raw);
+                    if (!fields.ContainsKey("Paused") || fields["Paused"] == null) s.Paused=true;
+                    if (!fields.ContainsKey("CharacterLimit") || fields["CharacterLimit"] == null)
+                        s.RecoverArchiveLimit = true;
+                    s.Validate(); PausePersisted=s.Paused; return s;
+                }
+                catch(FileNotFoundException) {
+                    PausePersisted=false;
+                    return new Settings { Paused=true, RecoverArchiveLimit=true };
+                }
                 catch(Exception error) {
                     if(attempt<2 && (error is IOException || error is UnauthorizedAccessException)){System.Threading.Thread.Sleep((attempt+1)*50);continue;}
                     throw new IOException(L.T("设置暂时无法读取，原文件未改动，请稍后重试。"),error);
                 }
             }
         }
-        public void SaveSettings(Settings settings) {
-            try { AtomicWrite(Path.Combine(Folder, "settings.json"), Encoding.UTF8.GetBytes(json.Serialize(settings)));if(Error==settingsError)Error=null;settingsError=null; }
-            catch { Error = settingsError=L.T("设置暂时无法保存，请检查数据目录。"); }
+        public void SaveSettings(Settings settings) { TrySaveSettings(settings); }
+        public bool TrySaveSettings(Settings settings) {
+            try {
+                string path = Path.Combine(Folder, "settings.json");
+                byte[] settingsBytes = Encoding.UTF8.GetBytes(json.Serialize(settings));
+                using (BeginWrite(path)) AtomicWrite(path, settingsBytes);
+                PausePersisted = settings.Paused;
+                if (Error == settingsError) Error = null;
+                settingsError = null;
+                return true;
+            } catch {
+                Error = settingsError = L.T("设置暂时无法保存，请检查数据目录。");
+                return false;
+            }
         }
         public List<Entry> LoadHistory() {
             string path = Path.Combine(Folder, "history.dat");
@@ -43,8 +70,13 @@ namespace TypeTrail {
                     compactHistory=HistoryArchiveCodec.IsCompact(clear);
                     entries=(compactHistory?HistoryArchiveCodec.Decode(clear):(json.Deserialize<List<Entry>>(Encoding.UTF8.GetString(clear))??new List<Entry>())).Where(e=>e!=null && e.HasContent).ToList();
                 } finally {Array.Clear(clear,0,clear.Length);}
+                // Some legacy files contain distinct drafts sharing an ID.
+                // Give them stable identities on the next successful save so
+                // that restoring or undoing a deletion never drops a draft.
+                var identities = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var entry in entries) {
-                    if(String.IsNullOrEmpty(entry.Id))entry.Id=Guid.NewGuid().ToString("N");
+                    while (String.IsNullOrEmpty(entry.Id) || !identities.Add(entry.Id))
+                        entry.Id = Guid.NewGuid().ToString("N");
                     if(entry.Source==null)entry.Source="Application";
                     if(entry.Text==null)entry.Text="";
                     entry.Created = entry.Created.ToLocalTime(); entry.Updated = entry.Updated.ToLocalTime();
@@ -67,12 +99,29 @@ namespace TypeTrail {
         }
         public bool SaveHistory(List<Entry> entries) {
             if(recoveryBlocked){if(Error==null)Error=readError;return false;}
+            return CommitHistory(PrepareHistory(entries));
+        }
+        // No files, mutable store state or Dispatcher access during preparation.
+        internal static byte[] PrepareHistory(List<Entry> entries) {
             try {
-                byte[] clear=HistoryArchiveCodec.Encode(entries),encrypted;
-                try{encrypted=ProtectedData.Protect(clear,null,DataProtectionScope.CurrentUser);}finally{Array.Clear(clear,0,clear.Length);}
-                if(!compactHistory && File.Exists(Path.Combine(Folder,"history.dat")) && !BackupHistory("before-compact-1.7.4"))return false;
-                AtomicWrite(Path.Combine(Folder, "history.dat"), encrypted);
+                byte[] clear=HistoryArchiveCodec.Encode(entries);
+                try{return ProtectedData.Protect(clear,null,DataProtectionScope.CurrentUser);}finally{Array.Clear(clear,0,clear.Length);}
+            } catch { return null; }
+        }
+        internal bool CommitHistory(byte[] encrypted) {
+            if(recoveryBlocked){if(Error==null)Error=readError;return false;}
+            try {
+                if (encrypted == null) throw new InvalidDataException();
+                string path = Path.Combine(Folder, "history.dat");
+                using (BeginWrite(path)) {
+                    if(!compactHistory && !HistoryDeletionFailed && File.Exists(path) && !BackupHistory("before-compact-1.7.4")) {
+                        writeError = Error;
+                        return false;
+                    }
+                    AtomicWrite(path, encrypted);
+                }
                 compactHistory=true;
+                HistoryDeletionFailed=false;
                 if(Error==writeError)Error=null;writeError=null;
                 return true;
             } catch { Error = writeError=L.T("历史暂时无法写入磁盘，本次记录仍保留在内存。"); return false; }
@@ -82,7 +131,7 @@ namespace TypeTrail {
                 string source = Path.Combine(Folder, "history.dat");
                 if (File.Exists(source)) File.Copy(source, Path.Combine(Folder, "history-" + reason + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + ".dat"), false);
                 return true;
-            } catch { Error = L.T("旧历史备份失败，已跳过碎片整理。"); return false; }
+            } catch { Error = writeError = L.T("旧历史备份失败，已跳过碎片整理。"); return false; }
         }
         public bool ArchiveSnapshotHistory(bool retainHistoryFile = true,List<Entry> retainedInputs=null) {
             if (!File.Exists(Path.Combine(Folder, "history.dat"))) return true;
@@ -90,16 +139,59 @@ namespace TypeTrail {
             if (!retainHistoryFile) { try { DeleteHistory(); return true; } catch { Error = L.T("备份已保存，但旧历史未能移出，已暂停记录。"); return false; } }
             return SaveHistory(retainedInputs??new List<Entry>());
         }
-        public void DeleteHistory() {
+        // Disabled retention must never open, migrate or duplicate an old file.
+        // Check only the two active paths. Recovery backups are independent.
+        internal bool CheckHistoryRemoval() {
+            HistoryDeletionFailed = false;
             foreach (string name in new[] { "history.dat", "history.dat.tmp" }) {
-                string p = Path.Combine(Folder, name); if (File.Exists(p)) File.Delete(p);
+                try { File.GetAttributes(Path.Combine(Folder, name)); }
+                catch (FileNotFoundException) { continue; }
+                catch (DirectoryNotFoundException) { continue; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                HistoryDeletionFailed = true;
+                break;
             }
+            return HistoryDeletionFailed;
+        }
+        public void DeleteHistory() {
+            HistoryDeletionFailed = true;
+            string path = Path.Combine(Folder, "history.dat");
+            using (BeginWrite(path)) {
+                File.Delete(path);
+                File.Delete(path + ".tmp");
+            }
+            HistoryDeletionFailed = false;
             ReadSucceeded();
+            if(Error==writeError)Error=null;
+            writeError=null;
+        }
+        // The temp name is shared. Reserve it until commit or cleanup finishes,
+        // including replacement retries. Use object lifetime, not mutex ownership,
+        // so a reentrant caller also fails without blocking the UI thread.
+        internal static IDisposable BeginWrite(string path) {
+            bool created;
+            var lease = new System.Threading.Mutex(false, ProfileIdentity.Key(path) + "-writer", out created);
+            if (created) return lease;
+            lease.Dispose();
+            throw new IOException("Another operation is writing this file.");
         }
         static void AtomicWrite(string path, byte[] bytes) {
             string temp = path + ".tmp";
             using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)) {stream.Write(bytes,0,bytes.Length);stream.Flush(true);}
-            if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            if (File.Exists(path)) ReplaceExisting(temp, path, File.Replace); else File.Move(temp, path);
+        }
+        // ERROR_UNABLE_TO_REMOVE_REPLACED leaves both original names intact.
+        // Retry only that same atomic operation, never remove a destination
+        // or fall back to an overwrite. Other failures go to the caller.
+        internal static void ReplaceExisting(string temp, string path, Action<string,string,string> replace) {
+            for (int attempt=0; ; attempt++) {
+                try { replace(temp, path, null); return; }
+                catch (IOException error) {
+                    if (error.HResult != unchecked((int)0x80070497) || attempt >= 2) throw;
+                    System.Threading.Thread.Sleep(attempt == 0 ? 8 : 24);
+                }
+            }
         }
     }
 }

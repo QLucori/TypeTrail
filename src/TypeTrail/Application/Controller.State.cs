@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -85,6 +85,7 @@ namespace TypeTrail {
         string captureState = "idle";
         int observedKeyboardDropped;
         string displayedCaptureState, displayedCaptureStatus, displayedCaptureWarning;
+        bool displayedPaused;
         DateTime popupDeadline;
         Process worker;
         StreamWriter workerInput;
@@ -100,7 +101,18 @@ namespace TypeTrail {
         uint candidateModifiers, candidateKey;
         string captureStatus = L.T("到输入框打字后，这里会显示记录状态");
         Entry deleted;
+        bool manualVersion;
 
-    
+        // A later status replaces this warning, even if the panel was closed.
+        void ReportIncomplete(bool unconfirmedField) {
+            captureStatus = L.T(unconfirmedField ? "输入边界未确认，记录可能不完整" : "部分输入事件遗漏，记录可能不完整");
+            captureState = "partial";
+        }
+
+        void ResetSessionStatus() {
+            if (captureState == "capture_error") return;
+            captureState = "idle";
+            captureStatus = L.T("等待输入");
+        }
     }
 }

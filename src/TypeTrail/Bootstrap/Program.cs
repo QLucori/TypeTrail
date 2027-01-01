@@ -20,6 +20,37 @@ using Drawing = System.Drawing;
 
 namespace TypeTrail {
     internal static class Program {
+        [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint kind);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")] static extern bool GetProcessHandleCount(IntPtr process, out uint handles);
+        static string PanelFailureContext() {
+            // The pseudo-handle needs no allocation or CloseHandle. Never
+            // enumerate other applications, windows, titles or documents.
+            try {
+                IntPtr current = GetCurrentProcess();
+                uint count;
+                return DateTime.UtcNow.ToString("o") +
+                    " USER=" + GetGuiResources(current, 1) + " peakUSER=" + GetGuiResources(current, 4) +
+                    " GDI=" + GetGuiResources(current, 0) + " peakGDI=" + GetGuiResources(current, 2) +
+                    " handles=" + (GetProcessHandleCount(current, out count) ? count.ToString() : "?");
+            } catch { return ""; }
+        }
+        // Reporting a dispatcher error can itself fail, for instance when
+        // USER resources are exhausted and a toast cannot restart its timer.
+        // Keep the first exception and do not log the text of a document.
+        internal static void ReportPanelError(string folder, Exception error, Action<string> notify) {
+            var native = error as System.ComponentModel.Win32Exception;
+            try {
+                File.WriteAllText(Path.Combine(folder, "last-error.txt"),
+                    error.GetType().FullName + " 0x" + error.HResult.ToString("X8") +
+                    (native == null ? "" : " native=" + native.NativeErrorCode) +
+                    Environment.NewLine + PanelFailureContext() + Environment.NewLine + error.StackTrace);
+            } catch { }
+            // No new toast timer when Windows already rejected a USER allocation.
+            if (native != null && native.NativeErrorCode == 1158) return;
+            try { notify(L.T("操作未完成，请检查历史和保存状态。")); }
+            catch { /* The notifier is also a UI operation. Do not recurse. */ }
+        }
         internal static bool TryWriteStartupError(string folder,Exception error) {
             try {File.WriteAllText(Path.Combine(folder,"last-error.txt"),error.ToString());return true;}
             catch {return false;} // A failed diagnostic write must not hide the original startup failure.
@@ -52,7 +83,10 @@ namespace TypeTrail {
                 try {
                     var dispatcher = Dispatcher.CurrentDispatcher;
                     var controller = new Controller(folder, key, args.Contains("--show"), args.Contains("--background"));
-                    dispatcher.UnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { e.Handled = true; try { File.WriteAllText(Path.Combine(folder, "last-error.txt"), e.Exception.GetType().FullName + "\n" + e.Exception.StackTrace); } catch {} controller.Notify(L.T("操作未完成，请重试。历史仍保留在本机。")); };
+                    dispatcher.UnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) {
+                        e.Handled = true;
+                        ReportPanelError(folder, e.Exception, controller.Notify);
+                    };
                     Dispatcher.Run();
                     controller.Dispose();
                 } catch (Exception e) { Environment.ExitCode=1;TryWriteStartupError(folder,e);MessageBox.Show(L.T("拾字未能启动：") + e.Message, L.T("拾字")); }

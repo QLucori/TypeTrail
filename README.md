@@ -48,7 +48,7 @@ Delete part of a draft, clear it, then recover it after a page refresh. This edi
 
 ## Install and use
 
-Download `TypeTrail-Setup-1.0.2-x64.exe` from this repository's **Releases** page. You need **Windows 10 / 11 x64**. Input from supported 32-bit apps is included. This release is for Windows only.
+Public builds are available on this repository’s **Releases** page. You need **Windows 10 / 11 x64**. Input from supported 32-bit apps is included. This release is for Windows only.
 
 You also need **.NET Framework 4.8 or later**. If the installer says it's missing, install the [official Microsoft runtime](https://dotnet.microsoft.com/download/dotnet-framework/net48), then run the TypeTrail installer again.
 
@@ -177,7 +177,7 @@ for missing, duplicate and unlisted files.
 powershell.exe -NoProfile -File .\installer\build-installer.ps1 -CompilerPath C:\path\to\ISCC.exe
 ```
 
-Output: `dist/TypeTrail-Setup-1.0.2-x64.exe`. To use a different app output folder,
+Output: `dist/TypeTrail-Setup-1.0.3.2-x64.exe`. To use a different app output folder,
 pass `-PayloadDirectory`; use `-OutputDirectory` for the installer destination.
 Intermediate files are kept in `.build/installer/`.
 
@@ -197,3 +197,8 @@ If text is missing, duplicated or deleted incorrectly, please open an Issue. Tel
 This software is provided **AS IS**, without guarantees of complete compatibility, continuous availability or complete capture. Choose what to record and keep separate copies of important content.
 
 To the extent permitted by applicable law, the author and contributors are not liable for data loss, disclosure, work interruptions or other losses arising from the use of, or inability to use, this software. Users must comply with applicable laws and their organization's rules. Do not record, monitor or share another person's input without authorization; responsibility for such use rests with the user. This disclaimer does not exclude or limit liability that cannot legally be excluded or limited.
+
+
+Version 1.0.3.2 is a prerelease. The causes of long-running USER exhaustion and elevated GDI counts remain under investigation, and multi-day endurance acceptance is incomplete. The panel shows the current recording state. The button returns to Recording when normal input resumes. After a pause, the panel waits for a fresh input status. A save failure stays visible until the next successful save.
+
+This build fixes lost indentation, doubled line breaks across chunks of one edit, and lost drafts during repeated edits or competition for space. History edits whole graphemes. Some editors delete or select smaller units. Older content can still roll off at the configured limit.

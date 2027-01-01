@@ -1,4 +1,4 @@
-﻿#ifndef PayloadDir
+#ifndef PayloadDir
 
   #error PayloadDir is required
 
@@ -10,7 +10,7 @@
 
 #endif
 
-#define AppVersion "1.0.2"
+#define AppVersion "1.0.3.2"
 
 
   #define AppIdentity "TypeTrail.Desktop"
@@ -96,7 +96,7 @@ OutputDir={#OutputDir}
 
 OutputBaseFilename={#OutputName}
 
-VersionInfoVersion={#AppVersion}.0
+VersionInfoVersion={#AppVersion}
 
 VersionInfoDescription=TypeTrail Setup
 

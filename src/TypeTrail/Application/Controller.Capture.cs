@@ -143,7 +143,7 @@ namespace TypeTrail {
                 DrainAdmitted();
             }
             Trace("read status=" + sample.Status + " focus=" + sample.FocusSerial + "/" + focusSerial + " keys=" + sample.InputSerial + "/" + inputSerial + " active=" + sample.Active + " insert=" + sample.CanInsert + " textLength=" + (sample.Text ?? "").Length + " hintLength=" + typing.Text.Length);
-            if(sample.CommitOverflow){captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";}
+            if(sample.CommitOverflow){ReportIncomplete(false);}
             if(sample.Commits!=null && sample.Commits.Count>0) {
                 nativeCapture.Drain(ReceiveCommitted);
                 foreach(var commit in sample.Commits) {
@@ -156,7 +156,7 @@ namespace TypeTrail {
                     ReceiveCommitted(new CommittedInput {Kind=1,ProcessId=commit.ProcessId,ThreadId=commit.ThreadId,Window=commit.Window,Tick=commit.Tick,OriginTick=commit.OriginTick,Text=commit.Text,FieldIdentity=commit.FieldIdentity,Flags=24},commit.Source);
                     keyboardActivity.Consume(owner,unchecked((ulong)root.ToInt64()),commit.Window,commit.ActivityField,0,before,fieldAdmission.FieldFor,beforeStamp);
                 }
-                if(sample.CommitOverflow) {captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";}
+                if(sample.CommitOverflow) {ReportIncomplete(false);}
                 return;
             }
             if (sample.Status == "self" || !CaptureFlow.Accept(sample.FocusSerial, focusSerial, sample.InputSerial, inputSerial)) { history.LeaveField(); return; }
@@ -177,7 +177,7 @@ namespace TypeTrail {
                 if (protectedWindow != IntPtr.Zero || (pendingPaste != null && (DateTime.UtcNow - pendingPasteAt).TotalSeconds > 3)) {pendingPaste = null;pendingPasteBaseline=null;}
                 captureStatus = sample.Source + (protectedWindow != IntPtr.Zero ? L.T(" · 已跳过敏感或只读输入区") : L.T(" · 正在监听上屏文字"));
                 captureState = protectedWindow != IntPtr.Zero ? "protected" : "ok";
-                if(sample.CommitOverflow){captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";}
+                if(sample.CommitOverflow){ReportIncomplete(false);}
                 DrainAdmitted();
                 return;
             }
@@ -201,12 +201,12 @@ namespace TypeTrail {
                 default: captureStatus = L.T("等待输入"); break;
             }
             ApplyNativeStatus();
-            if(sample.CommitOverflow){captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";}
+            if(sample.CommitOverflow){ReportIncomplete(false);}
             DrainAdmitted();
-            if (window != null && window.IsVisible) { UpdateUsage(); UpdatePause(); }
+            if (window != null && window.IsVisible) UpdateUsage();
         }
         void ApplyNativeStatus() {
-            if(nativeCapture.TakeLoss()) {captureStatus=L.T("输入过快，部分字符未能保存");captureState="partial";}
+            if(nativeCapture.TakeLoss()) {ReportIncomplete(false);}
             else if(nativeCapture.Error!=null && captureState!="partial") {captureStatus=nativeCapture.Error;captureState="capture_error";}
             else if(nativeCapture.Error==null && captureState=="capture_error" && (keyboardMonitor==null || keyboardMonitor.Error==null)) {
                 captureStatus=L.T("输入监听已恢复，等待输入");captureState="idle";

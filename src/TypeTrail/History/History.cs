@@ -129,8 +129,7 @@ namespace TypeTrail {
             if (current != null && !Entries.Contains(current)) current = session.Current = null;
             if (current != null && current.Text == input) return false;
             if (current != null && !finalized && RemovedText(current.Text, input) && (DateTime.UtcNow - session.LastRevision).TotalSeconds > 2) {
-                if (current.Versions == null) current.Versions = new List<Revision>();
-                if (!current.Versions.Any(v => v.Text == current.Text)) current.Versions.Insert(0, new Revision { Text = current.Text, Saved = current.Updated });
+                current.PriorVersion();
                 current.Versions = current.Versions.Take(8).ToList();
                 session.LastRevision = DateTime.UtcNow;
             }
@@ -169,19 +168,48 @@ namespace TypeTrail {
                 if(e==null || !e.HasContent)continue;
                 if(e.Text==null)e.Text="";
                 int available = Limit - used;
-                if (e.Text.Length > available) { e.Text = Tail(e.Text, available); e.Truncated = true; }
-                used+=e.Text.Length;
-                if(e.Versions==null)e.Versions=new List<Revision>();
-                int revisionWrite=0;
-                for(int revisionIndex=0;revisionIndex<e.Versions.Count && revisionWrite<8;revisionIndex++) {
-                    var revision=e.Versions[revisionIndex];
-                    if(revision==null || String.IsNullOrEmpty(revision.Text))continue;
-                    if(revision.Text.Length<=Limit-used){e.Versions[revisionWrite++]=revision;used+=revision.Text.Length;}
-                }
-                if(revisionWrite<e.Versions.Count)e.Versions.RemoveRange(revisionWrite,e.Versions.Count-revisionWrite);
-                if(e.HasContent)Entries[write++]=e;
+                int cost = FitEntry(e, available);
+                if (cost == 0) continue;
+                used += cost;
+                Entries[write++] = e;
             }
             if(write<Entries.Count)Entries.RemoveRange(write,Entries.Count-write);
+        }
+        static int FitEntry(Entry entry, int available) {
+            bool cleared = entry.IsCleared;
+            if (entry.Text.Length > available) {
+                string tail = GraphemeText.TailWithin(entry.Text, available);
+                // Tail clipping is not a user-initiated deletion.
+                if (tail.Length == 0) return 0;
+                entry.Text = tail;
+                entry.Truncated = true;
+            }
+            int used = entry.Text.Length;
+            var versions = entry.Versions;
+            if (versions == null) { entry.Versions = new List<Revision>(); return used; }
+            int kept = 0;
+            Revision newest = null;
+            for (int i = 0; i < versions.Count && kept < 8; i++) {
+                var v = versions[i];
+                if (v == null || String.IsNullOrEmpty(v.Text)) continue;
+                if (newest == null) newest = v;
+                if (v.Text.Length > available - used) continue;
+                versions[kept++] = v;
+                used += v.Text.Length;
+            }
+            // Prefer complete revisions. A cleared card has no current body:
+            // if none fits, keep its newest readable suffix instead of losing
+            // the entire card. Never mutate a live deletion run's snapshot.
+            if (cleared && kept == 0 && newest != null) {
+                string suffix = GraphemeText.TailWithin(newest.Text, available);
+                if (suffix.Length == 0) return 0;
+                if(newest.Origin==null)newest.Origin=new Revision.ClipOrigin {WasTruncated=entry.Truncated};
+                versions[kept++] = new Revision { Text = suffix, Saved = newest.Saved, Origin = newest.Origin };
+                used += suffix.Length;
+                entry.Truncated = true;
+            }
+            if (kept < versions.Count) versions.RemoveRange(kept, versions.Count - kept);
+            return used;
         }
         public static string Normalize(string s) { return (s ?? "").Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\0'); }
         public static string Tail(string s, int cap) {

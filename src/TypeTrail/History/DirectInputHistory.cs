@@ -22,24 +22,103 @@ namespace TypeTrail {
             }
         }
         sealed class ClosedObservation {public Observation Value;public ulong Boundary;}
-        sealed class Session { public Entry Entry; public ulong LastTick; public Revision DeletionVersion; public int Cursor=-1,Anchor=-1,Length=-1; public string Leading = ""; public readonly List<Observation> Unpaired = new List<Observation>(); public readonly List<ClosedObservation> Closed=new List<ClosedObservation>(); }
+        sealed class Session {
+            public Entry Entry;
+            public ulong LastTick;
+            public Revision DeletionVersion;
+            public int Cursor=-1,Anchor=-1,Length=-1;
+            public Indent Leading;
+            // The last committed CR belongs to the document, independent of
+            // the short-lived duplicate observation list. Zero means unknown.
+            public uint CrSerial,CrThread,CrFamily;
+            public readonly List<Observation> Unpaired = new List<Observation>();
+            public readonly List<ClosedObservation> Closed=new List<ClosedObservation>();
+        }
+        // A whitespace-only prefix does not create a card. Keep its layout
+        // within the same budget as a single, unsplit block of text.
+        sealed class Indent {
+            readonly StringBuilder value = new StringBuilder();
+            int cursor, anchor;
+            bool clipped;
+            public void SelectAll() { anchor=0;cursor=value.Length; }
+            public void Move(bool right,bool extend) {
+                if(!extend && cursor!=anchor)cursor=right?Math.Max(cursor,anchor):Math.Min(cursor,anchor);
+                else cursor=Math.Max(0,Math.Min(value.Length,cursor+(right?1:-1)));
+                if(!extend)anchor=cursor;
+            }
+            public void Delete(bool back) {
+                if(cursor==anchor)Move(!back,true);
+                Replace("",Int32.MaxValue);
+            }
+            public void Replace(string text,int limit) {
+                int start=Math.Min(cursor,anchor),count=Math.Abs(cursor-anchor);
+                if(count==value.Length && count!=0)clipped=false;
+                if(count>0)value.Remove(start,count);
+                if(start!=value.Length)value.Insert(start,text);
+                else if(text.Length<=4096)value.Append(text);
+                else {
+                    // Avoid one very large contiguous first chunk: trimming
+                    // one unit from its head would repeatedly move the rest.
+                    const int chunk=4096;
+                    for(int offset=0;offset<text.Length;offset+=chunk)
+                        value.Append(text,offset,Math.Min(chunk,text.Length-offset));
+                }
+                int trim=Math.Max(0,value.Length-limit);
+                if(trim>0){value.Remove(0,trim);clipped=true;}
+                cursor=anchor=Math.Max(0,start+text.Length-trim);
+            }
+            public Entry Materialize(Session session,string source) {
+                if(Math.Abs(cursor-anchor)==value.Length && value.Length!=0)
+                    return new Entry {Source=source,Text="",InputOnly=true};
+                session.Cursor=cursor;session.Anchor=anchor;
+                return new Entry {Source=source,Text=value.ToString(),InputOnly=true,Truncated=clipped};
+            }
+        }
         static void SaveBeforeEdit(Session session) {
             var entry=session.Entry;if(entry==null || String.IsNullOrEmpty(entry.Text) || session.DeletionVersion!=null)return;
-            session.DeletionVersion=entry.Versions.FirstOrDefault(v=>v.Text==entry.Text)??new Revision {Text=entry.Text,Saved=entry.Updated};
-            if(!entry.Versions.Contains(session.DeletionVersion))entry.Versions.Insert(0,session.DeletionVersion);
+            session.DeletionVersion=entry.PriorVersion();
         }
-        void FinishDeletion(Session session,Entry entry) {
+        void FinishEdit(Session session,Entry entry,bool oversized=false) {
             // The complete pre-edit draft may temporarily exceed the budget.
-            // Retry that same snapshot as text shrinks; never replace it with
-            // a shrinking prefix, and keep both deletion directions ordered.
-            if(session.DeletionVersion!=null && !entry.Versions.Contains(session.DeletionVersion))entry.Versions.Insert(0,session.DeletionVersion);
+            // A selection replacement can free space just like deletion. Offer
+            // the original snapshot to Trim before ending the editing run.
+            var before=session.DeletionVersion;
+            if(before!=null && !entry.Versions.Contains(before)) {
+                // Another card may have shortened this cleared draft. Replace
+                // only our own derived suffix when the full draft fits again.
+                if(before.Origin!=null && before.Text.Length<=history.Limit-(oversized?0:entry.Text.Length) &&
+                   entry.Versions.RemoveAll(v=>v!=null && v.Origin==before.Origin)>0)
+                    entry.Truncated=before.Origin.WasTruncated;
+                entry.Versions.Insert(0,before);
+            }
             entry.Updated=DateTime.Now;
-            history.Entries.Remove(entry);history.Entries.Insert(0,entry);
+            history.Entries.Remove(entry);
+            // A final grapheme bigger than the whole budget has no readable
+            // suffix. Keep a detached old draft instead of dropping both.
+            if(oversized) {
+                int i=entry.Versions.FindIndex(v=>v!=null && !String.IsNullOrEmpty(v.Text) && v.Text.Length<=history.Limit);
+                if(i>=0) {
+                    entry=entry.CopyForPanelSave();
+                    entry.Text=entry.Versions[i].Text;entry.Updated=entry.Versions[i].Saved;
+                    entry.Versions.RemoveAt(i);
+                    entry.PreviousVersion=entry.Truncated=true;
+                }
+                Retire(session);
+            }
+            history.Entries.Insert(0,entry);
             session.Length=entry.Text.Length;history.Trim();
         }
         bool EditCommand(Session session,CommittedInput input) {
-            var entry=session.Entry;if(entry==null)return false;
+            var entry=session.Entry;
             int key=(int)((input.Flags>>17)&255);bool ctrl=(input.Flags&(1u<<25))!=0,shift=(input.Flags&(1u<<26))!=0;
+            if(entry==null) {
+                if(session.Leading==null)return false;
+                if(ctrl && key==65)session.Leading.SelectAll();
+                else if(!ctrl && (key==37 || key==39))session.Leading.Move(key==39,shift);
+                else if(!ctrl && key==46)session.Leading.Delete(false);
+                else session.Leading=null;
+                return false;
+            }
             if(session.Cursor<0)session.Cursor=session.Anchor=entry.Text.Length;
             int start=Math.Min(session.Cursor,session.Anchor),end=Math.Max(session.Cursor,session.Anchor);
             if(ctrl && key==65){session.Anchor=0;session.Cursor=entry.Text.Length;return false;}
@@ -55,7 +134,7 @@ namespace TypeTrail {
                 if(start==end && end<entry.Text.Length){end=entry.Text.Length;int cursor=start;GraphemeText.Scan(entry.Text,delegate(int boundary){if(boundary>cursor && boundary<end)end=boundary;});}
                 if(start==end)return false;
                 SaveBeforeEdit(session);entry.Text=entry.Text.Remove(start,end-start);session.Cursor=session.Anchor=start;
-                FinishDeletion(session,entry);return true;
+                FinishEdit(session,entry);return true;
             }
             return RetireFragment(session);
         }
@@ -64,7 +143,7 @@ namespace TypeTrail {
             if(changed)session.Entry.PreviousVersion=true;
             Retire(session);return changed;
         }
-        static void Retire(Session session) {session.Entry=null;session.DeletionVersion=null;session.Cursor=session.Anchor=-1;session.Length=-1;session.Leading="";session.Unpaired.Clear();}
+        static void Retire(Session session) {session.Entry=null;session.DeletionVersion=null;session.Cursor=session.Anchor=-1;session.Length=-1;session.Leading=null;session.CrSerial=0;session.Unpaired.Clear();}
         public DirectInputHistory(History value) { history = value; }
         public void Reset() { sessions.Clear(); }
         static string Key(uint pid,ulong window,string field) {return pid+":"+window+"/"+(field??"");}
@@ -135,7 +214,8 @@ namespace TypeTrail {
                 session = new Session(); sessions[key] = session;
             }
             // Removed or trimmed entries cannot be edited; retain alias evidence for delayed duplicate callbacks.
-            if(session.Entry!=null && !history.Entries.Contains(session.Entry)) {session.Entry=null;session.DeletionVersion=null;}
+            if(session.Entry!=null && !history.Entries.Contains(session.Entry)) {session.Entry=null;session.DeletionVersion=null;session.CrSerial=0;}
+            if(input.Kind!=1)session.CrSerial=0;
             if(session.Entry!=null && session.Length>=0 && session.Entry.Text.Length<session.Length) {
                 int removed=session.Length-session.Entry.Text.Length;
                 if(session.Cursor>=0)session.Cursor=Math.Max(0,session.Cursor-removed);
@@ -155,14 +235,14 @@ namespace TypeTrail {
             // Idle time separates a new insertion into another card, but does
             // not undo ownership of this editor's existing captured draft.
             // A delayed Backspace must still remove its actual last character.
-            if (session.Entry != null && (!history.Entries.Contains(session.Entry) || (input.Kind == 1 && input.Tick >= session.LastTick && input.Tick - session.LastTick > 90000))) { session.Entry = null; session.DeletionVersion = null; }
+            if (input.Kind==1 && input.Tick>=session.LastTick && input.Tick-session.LastTick>90000) Retire(session);
             session.LastTick = Math.Max(session.LastTick, input.Tick);
             if (input.Kind == 2) {
                 session.Unpaired.Clear();
                 session.Closed.Clear();
                 Entry current = session.Entry;
                 if (current == null || current.Text.Length == 0) {
-                    if (session.Leading.Length > 0) session.Leading = GraphemeText.RemoveLast(session.Leading);
+                    if (session.Leading!=null) session.Leading.Delete(true);
                     return false;
                 }
                 int cursor=session.Cursor<0?current.Text.Length:Math.Min(session.Cursor,current.Text.Length);
@@ -172,35 +252,61 @@ namespace TypeTrail {
                 // Save the draft before a deletion run, not its shrinking
                 // prefixes. New accepted text starts the next editing run.
                 if (session.DeletionVersion == null) {
-                    session.DeletionVersion = current.Versions.FirstOrDefault(v => v.Text == current.Text)
-                        ?? new Revision { Text = current.Text, Saved = current.Updated };
-                    if (!current.Versions.Contains(session.DeletionVersion)) current.Versions.Insert(0, session.DeletionVersion);
+                    session.DeletionVersion = current.PriorVersion();
                 }
                 string next = current.Text.Remove(last,end-last);
                 current.Text = next;
                 session.Cursor=session.Anchor=last;
-                FinishDeletion(session,current);return true;
+                FinishEdit(session,current);return true;
             }
             string text = History.Normalize(input.Text);
             if (input.Kind != 1 || text.Length == 0) return false;
             uint family = (input.Flags & 32) != 0 ? 32u : (input.Flags & 16) != 0 ? 16u : (input.Flags & 2) != 0 ? 2u : (input.Flags & 4) != 0 ? 4u : 1u;
+            // Normalize a CRLF split across chunks of one identified block.
+            // Separate edits, unknown block identities and separate providers
+            // keep their own line breaks.
+            if(input.InputSerial!=0 && input.Text[0]=='\n' && session.CrSerial==input.InputSerial &&
+               session.CrThread==input.ThreadId && session.CrFamily==family) {
+                session.CrSerial=0;
+                text=text.Substring(1);
+                if(text.Length==0)return false;
+            }
             // Match duplicate observations one-to-one. Reusing the last native
             // word could swallow a second genuine word received only via UIA.
             text=UniqueText(session,input,family,text);
             if(text.Length==0)return false;
             Remember(session,input,family,text);
-            if(session.Entry!=null && session.Cursor>=0 && session.Anchor>=0 && session.Cursor!=session.Anchor)SaveBeforeEdit(session);
+            session.CrSerial=input.Text.EndsWith("\r",StringComparison.Ordinal)?input.InputSerial:0;
+            session.CrThread=input.ThreadId;session.CrFamily=family;
+            if(session.Entry!=null && session.Cursor>=0 && session.Anchor>=0 && session.Cursor!=session.Anchor) {
+                int start=Math.Min(session.Cursor,session.Anchor);
+                if(text.Length==Math.Abs(session.Cursor-session.Anchor) &&
+                   String.CompareOrdinal(session.Entry.Text,start,text,0,text.Length)==0) {
+                    session.Cursor=session.Anchor=start+text.Length;
+                    return false;
+                }
+                SaveBeforeEdit(session);
+            }
             if (session.Entry == null) {
-                if (String.IsNullOrWhiteSpace(text)) { session.Leading = History.Tail(session.Leading + text, 2048); return false; }
-                session.Entry = new Entry { Source = source, Text = session.Leading, InputOnly = true }; session.Leading = "";
+                if (String.IsNullOrWhiteSpace(text)) {
+                    if(session.Leading==null)session.Leading=new Indent();
+                    session.Leading.Replace(text,history.Limit);
+                    return false;
+                }
                 session.Cursor=session.Anchor=-1;session.Length=-1;
+                session.Entry=session.Leading==null ? new Entry { Source=source,Text="",InputOnly=true }
+                    : session.Leading.Materialize(session,source);
+                session.Leading=null;
             }
             int insert=session.Cursor<0?session.Entry.Text.Length:Math.Min(session.Cursor,session.Entry.Text.Length);
             int from=session.Anchor<0?insert:Math.Min(insert,session.Anchor),to=session.Anchor<0?insert:Math.Max(insert,session.Anchor);
-            session.Entry.Text=session.Entry.Text.Remove(from,to-from).Insert(from,text);
-            session.Cursor=session.Anchor=from+text.Length;session.DeletionVersion=null;session.Entry.Updated = DateTime.Now;
-            history.Entries.Remove(session.Entry); history.Entries.Insert(0, session.Entry);
-            session.Length=session.Entry.Text.Length;history.Trim();
+            string body=session.Entry.Text.Remove(from,to-from).Insert(from,text);
+            bool oversized=body.Length>history.Limit && GraphemeText.LastStart(body)<body.Length-history.Limit;
+            if(oversized && session.Length>=0)SaveBeforeEdit(session);
+            session.Entry.Text=body;
+            session.Cursor=session.Anchor=from+text.Length;
+            FinishEdit(session,session.Entry,oversized);
+            session.DeletionVersion=null;
             // A newline may be Shift+Enter or part of a paste. The native
             // boundary event, rather than the character, marks submission.
             return true;

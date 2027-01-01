@@ -11,7 +11,6 @@ using System.Windows.Automation.Text;
 namespace TypeTrail {
     internal static class CaptureWorker {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8000000 };
-        static AutomationFocusChangedEventHandler focusHandler;
         static readonly ImeState Ime = new ImeState();
         static readonly OfficeCapture Office = new OfficeCapture();
         public static void Run(int parentPid) {
@@ -21,7 +20,6 @@ namespace TypeTrail {
             var watchdog = new Timer(delegate {
                 try { using (var parent = Process.GetProcessById(parentPid)) if (parent.HasExited) Environment.Exit(0); } catch { Environment.Exit(0); }
             }, null, 2000, 2000);
-            try { focusHandler = delegate(object sender, AutomationFocusChangedEventArgs e) {}; Automation.AddAutomationFocusChangedEventHandler(focusHandler); } catch {}
             string line;
             while ((line = Console.ReadLine()) != null) {
                 try {

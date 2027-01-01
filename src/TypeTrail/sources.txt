@@ -9,6 +9,7 @@ Capture/Ime/FinalizedInput.cs
 History/Unicode/GraphemeData.cs
 History/Unicode/GraphemeText.cs
 History/History.cs
+History/HistoryExport.cs
 Persistence/HistoryArchiveCodec.cs
 History/HistoryEntry.cs
 History/HistoryState.cs
@@ -19,6 +20,7 @@ Capture/Keyboard/KeyboardActivityLedger.cs
 Capture/Keyboard/KeyboardInputPolicy.cs
 Capture/Keyboard/KeyboardMonitor.cs
 Capture/Channels/LegacyCapture.cs
+Presentation/HistoryView.cs
 Presentation/Localization.cs
 Platform/Native.cs
 Capture/Channels/NativeCapture.cs
@@ -41,6 +43,7 @@ Capture/Channels/X86InputBridge.cs
 Application/Controller.Capture.cs
 Application/Controller.Diagnostics.cs
 Application/Controller.History.cs
+Application/Controller.Export.cs
 Application/Controller.Input.cs
 Application/Controller.Lifecycle.cs
 Application/Controller.Settings.cs
